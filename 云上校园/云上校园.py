@@ -23,11 +23,8 @@ import time
 import uuid
 
 import requests
-import urllib3
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
-
-urllib3.disable_warnings()
 
 # ================= 静态配置 =================
 BASE_URL = "https://yunshangxiaoyuan.edu-hn.com"
@@ -70,6 +67,8 @@ def http_retry(fn, tries=3, base_wait=2):
     for i in range(tries):
         try:
             return fn()
+        except requests.exceptions.SSLError as e:
+            raise RuntimeError("HTTPS 证书校验或 TLS 握手失败，请检查系统时间和受信任的 CA 证书。") from e
         except requests.RequestException as e:
             last = e
             time.sleep(base_wait + i * 2)
@@ -134,7 +133,6 @@ class PortalClient:
         self.cid = "cid-" + uuid.uuid4().hex[:12]
         self.s = requests.Session()
         self.s.headers.update({"User-Agent": UA})
-        self.s.verify = False
         self.access_token = ""
         self.refresh_token = ""
         self.guid = ""
@@ -322,11 +320,11 @@ class AttendanceClient:
                f"&redirect_uri={ATTEND_REDIRECT}&response_type=code"
                f"&token={self.p.access_token}&customerId={self.p.customer_code}"
                f"&systemType=android&versioncode=111225101&UAinfo=yunshangxiaoyan&type=application")
-        r1 = http_retry(lambda: self.s.get(url, timeout=20, allow_redirects=False, verify=False))
+        r1 = http_retry(lambda: self.s.get(url, timeout=20, allow_redirects=False))
         if r1.status_code not in (301, 302):
             raise RuntimeError(f"authorize 失败 HTTP {r1.status_code}")
         r2 = http_retry(lambda: self.s.get(r1.headers["Location"], timeout=20,
-                                           allow_redirects=False, verify=False))
+                                           allow_redirects=False))
         m = re.search(r"[?&]token=(\w+)", r2.headers.get("Location", ""))
         if not m:
             raise RuntimeError("考勤 token 获取失败")
@@ -336,7 +334,7 @@ class AttendanceClient:
         self._ensure()
         r = http_retry(lambda: self.s.request(
             method, BASE_URL + path, json=json_body,
-            headers={"Authorization": f"Bearer {self.token}"}, timeout=20, verify=False))
+            headers={"Authorization": f"Bearer {self.token}"}, timeout=20))
         try:
             d = r.json()
         except ValueError:
